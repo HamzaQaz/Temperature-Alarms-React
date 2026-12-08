@@ -87,6 +87,11 @@ The vocabulary used throughout the code and docs is defined in [`CONTEXT.md`](CO
 | [0003](docs/adr/0003-shared-tokens-not-user-accounts.md) | Two shared tokens instead of user accounts |
 | [0004](docs/adr/0004-ninety-day-raw-retention.md) | Ninety days of raw Readings, nothing rolled up |
 | [0005](docs/adr/0005-docker-compose-runs-the-whole-system.md) | One Docker Compose file, built from the clone |
+| [0006](docs/adr/0006-incident-log.md) | The server records incidents: warning or worse, two clean Readings to close |
+| [0007](docs/adr/0007-over-the-air-firmware.md) | Boards update over the air, signed builds only |
+| [0008](docs/adr/0008-email-notifications.md) | Incidents are emailed through an outbox, over SMTP, one email per burst |
+| [0009](docs/adr/0009-sensor-fault.md) | A board with a dead sensor sends fault reports; Sensor fault is its own Condition |
+| [0010](docs/adr/0010-sign-in-and-users.md) | Everyone signs in; Users are Admins or Viewers (supersedes 0003 in part) |
 
 ## Repository layout
 
