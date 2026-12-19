@@ -37,11 +37,11 @@ The two scripts are the same tool, with the same actions and the same flags; `--
 | `bootstrap` | Linux only. Installs Docker Engine, the Compose and buildx plugins, and containerd from Docker's own apt or dnf repository, the way [Docker's install guide](https://docs.docker.com/engine/install/) does it (signed by Docker's GPG key; not the `get.docker.com` script), plus git, curl, and cron (`cronie` on RHEL-family servers, whose minimal images have no cron). Enables and starts `docker` and cron, and adds you (the `sudo` caller) to the `docker` group. Uses `sudo` when not run as root. What is already installed is skipped, so it is safe to repeat. A server with a distribution `docker` but no Compose v2 is refused with the uninstall link rather than replaced |
 | `preflight` | Checks Docker, Compose v2, that the daemon is up and runs Linux containers, that the web port is free (or already this stack's), and disk space |
 | `install` | Creates `.env` from `.env.example` with `ADMIN_TOKEN`, `DEVICE_TOKEN`, `DB_PASSWORD`, and `DB_ROOT_PASSWORD` from a cryptographic random source, 64 hex characters each, asks for the port, the SMTP relay for [email notifications](#email-notifications) (blank for none), and, if you want, the thresholds and retention (`--web-port`, `--smtp-host` and the rest, `--set KEY=VALUE` without asking), and limits `.env` to its owner. An existing `.env` is kept: only empty secrets are filled, and nothing else changes without a yes (or `--reconfigure`) |
-| `deploy` | Runs `install` if there is no `.env`, offers `git pull --ff-only` on a clean checkout (`--pull` to do it unasked, `--no-pull` to skip), runs preflight, `docker compose up -d --build --wait`, then checks `/api/health` through `web`. This is also the upgrade. On an install from before `DB_ROOT_PASSWORD`, it first gives MySQL root a password of its own, once, behind the typed project name ([Separate MySQL root password](#separate-mysql-root-password)) |
+| `deploy` | Offers `git pull --ff-only` on a clean checkout (`--pull` to do it unasked, `--no-pull` to skip), runs `install` if there is no `.env`, runs preflight, backs up the database if the version is about to change (`--no-backup` to skip), `docker compose up -d --build --wait`, then checks `/api/health` through `web`. This is also the upgrade; if it does not come up, it prints how to go back ([Rolling back](#rolling-back)). Settings given with it (`--web-port`, `--set`, the email flags) are written to an existing `.env` only with `--reconfigure`; without, it stops before changing anything if they differ from what `.env` has. On an install from before `DB_ROOT_PASSWORD`, it first gives MySQL root a password of its own, once, behind the typed project name ([Separate MySQL root password](#separate-mysql-root-password)) |
 | `status`, `logs` | `docker compose ps` and the health check; recent logs (`--service api`, `--tail 500`, `--follow`) |
 | `backup` | `mysqldump` through the `db` container to `backups/<project>_<date>-<time>.sql.gz`, checked for completeness, then records its time, name, and size in the database (`last_backup`) for Settings, System, which cannot see cron or `backups/` (a warning, and the backup kept, if the api is from before that table). `--keep-days N` then deletes this project's backups older than N days |
 | `schedule-backup`, `unschedule-backup` | Adds a line to your crontab that runs `backup --keep-days 7` every night at 02:00 (`--at HH:MM`, `--keep-days N`), logging to `backups/backup.log`; or removes it. Repeating `schedule-backup` replaces its own line, found by a `# temperature-alarms backup: <checkout>` comment, and other crontab lines are never touched. Linux and macOS; in Git Bash or `deploy.ps1` on Windows it prints the `schtasks` command for Task Scheduler instead |
-| `restore` | Replaces the whole database with a backup (`--file`, or pick from a list): it empties the database first, so a table the backup lacks does not survive it, and the api's migrations recreate any newer table, empty. Asks you to type the project name, and backs up the current database first, recording that backup again once the api is back |
+| `restore` | Replaces the whole database with a backup (`--file`, or pick from a list): it empties the database first, so a table the backup lacks does not survive it, and the api's migrations recreate any newer table, empty. Asks you to type the project name, and backs up the current database first, recording that backup again once the api is back. A dump cut short is refused before anything is touched. If the load fails or is interrupted (Ctrl-C, a lost connection), `api` stays stopped rather than start on half a database, and `status`, `deploy` and `backup` say so, naming the `restore` that puts the earlier state back, until a restore has run to the end |
 | `migrate-legacy` | Backs up, then runs `npm run migrate:legacy` in `api` (see [Migrating an old database in](#migrating-an-old-database-in)) |
 | `info` | The dashboard URL, the four secrets (and `DEVICE_TOKEN_PREVIOUS` during a rotation) masked (`--reveal` to print them), the email relay and recipients (or `off`) with the SMTP login, its password masked whole, and the two `config.h` lines for the firmware |
 | `rotate-device-token` | Starts a Device token rotation: the current token becomes `DEVICE_TOKEN_PREVIOUS`, still accepted, a new `DEVICE_TOKEN` is generated, `api` restarts with both, and the new `config.h` line is printed (masked unless `--reveal`). `--finish` ends it once Settings lists no Device on the previous token, and refuses otherwise; `--finish --force` ends it anyway, behind the typed project name ([Rotating the Device token](#rotating-the-device-token)) |
@@ -50,6 +50,8 @@ The two scripts are the same tool, with the same actions and the same flags; `--
 | `stop`, `uninstall` | `docker compose stop`; `docker compose down` and the built images, and the `schedule-backup` crontab line if there is one. `--wipe` also deletes the database volume, behind the typed project name. `.env` and `backups/` stay |
 
 Running `deploy` twice is safe: an unchanged checkout leaves the containers running, and a changed one rebuilds and recreates only what changed. The destructive actions take `--confirm <project>` in place of typing the name, so they can be scripted too. The database volume is named after the Compose project, `<project>_db-data`, and the project is Compose's own default, the checkout's folder name. On first install the script writes that name into `.env` as `COMPOSE_PROJECT_NAME`, so renaming or moving the folder later still finds the same volume; it never rewrites the line. Pass `-p` only for a second stack on the same machine, and never to an existing install. An install made by hand before the script has no such line and keeps using the folder name; see [Docker Compose by hand](#docker-compose-by-hand) to pin it.
+
+Have something outside this server watch it, too: if the server dies, so do its alarms ([Watching the server from outside](#watching-the-server-from-outside)).
 
 For a nightly backup, `deploy/deploy.sh schedule-backup` writes the crontab line for you. Backups stay on the server, so copy `backups/` somewhere else too. Settings, System shows how old the last backup is and says to run one once it is over two days old, so a nightly backup that stopped shows there.
 
@@ -208,6 +210,8 @@ Locked out, with no Admin able to sign in: `deploy/deploy.sh reset-admin-passwor
 
 ### Upgrades
 
+`deploy/deploy.sh deploy --pull` does all of this, the backup included. By hand, back up first ([Backups and restore](#backups-and-restore)), since migrations are not undone, and note the commit you are on (`git log -1`), then:
+
 ```bash
 git pull
 docker compose build --pull       # newer node and nginx base images, for their security patches
@@ -223,7 +227,37 @@ An upgrade that adds an index to `readings` takes `api` off the air while it bui
 docker compose exec db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot temperature_alarms -e "ALTER TABLE readings ADD INDEX ix_readings_device_recorded_temp (device_id, recorded_at, id, temp_f), DROP INDEX ix_readings_device_recorded, ALGORITHM=INPLACE, LOCK=NONE"'
 ```
 
+`api` has five minutes to finish its migrations before Docker calls it unhealthy. One that takes longer makes `deploy` or `up` report a failure and leaves `web` stopped, while the migration carries on: wait for `Server is running on port 3001` in `docker compose logs api`, then run the same command again.
+
 The migration runner holds a MySQL lock while it works, so a second runner, such as `npm run migrate:legacy` started while `api` is still converting a large old database, waits for the first to finish. After ten minutes it gives up with `Another migration run still holds the lock`; run it again once the first has finished.
+
+### Rolling back
+
+When a new version does not come up, or misbehaves, go back to the commit that ran before. `deploy` prints it when it fails; Settings, System shows the running one.
+
+```bash
+git checkout <previous commit>
+deploy/deploy.sh deploy --no-pull
+```
+
+The older code runs on the newer tables, so nothing needs restoring and no Reading is lost. What the older version does not know about is not recorded while it runs. Go forward again with `git checkout master` and `deploy/deploy.sh deploy --pull`; until that checkout, `git pull` has no branch to pull.
+
+Restore the backup `deploy` made before the upgrade (`deploy/deploy.sh restore --file backups/...`) only if the data itself was damaged: it also drops every Reading since.
+
+### If `.env` is lost
+
+`.env` holds the only copy of the database passwords and the Device token. MySQL opens only with the passwords its volume was made with, and the boards send only the token they were flashed with, so `install` and `deploy` refuse to make new ones beside an existing database. Keep a copy of `.env` somewhere safe, such as a password manager.
+
+With no copy, the containers still have the values, running or stopped, as long as nobody removed them:
+
+```bash
+docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' <project>-api-1 <project>-db-1 \
+  | grep -E '^(ADMIN_TOKEN|DEVICE_TOKEN|DEVICE_TOKEN_PREVIOUS|DB_PASSWORD|MYSQL_ROOT_PASSWORD)='
+```
+
+This prints secrets on your screen. Copy `.env.example` to `.env`, fill those in (`MYSQL_ROOT_PASSWORD` is `DB_ROOT_PASSWORD` there), add `COMPOSE_PROJECT_NAME=<project>` and your own settings, `chmod 600 .env`, and run `deploy/deploy.sh deploy`.
+
+With the containers gone too, start over from a backup: check that `backups/` has a good one, remove the containers and the volume (`docker rm -f` what `docker ps -a` lists for the project, then `docker volume rm <project>_db-data`), run `deploy/deploy.sh install`, put the boards' token from `config.h` in `.env` as `DEVICE_TOKEN`, run `deploy`, then `restore`.
 
 ### Separate MySQL root password
 
@@ -255,24 +289,9 @@ Everything lives in the `db-data` volume. Dump it through the `db` container. Ev
 (umask 077; docker compose exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot --single-transaction temperature_alarms' | gzip > backup_$(date +%Y%m%d_%H%M%S).sql.gz)
 ```
 
-For a nightly copy on a server, put that line in a script and run it from cron, keeping the last week:
+Check the end of what it wrote before trusting it: `gunzip -c backup_....sql.gz | tail -n 1` says `-- Dump completed`. A dump that failed leaves a small file that unzips without an error.
 
-```bash
-sudo tee /usr/local/bin/backup-temperature-db.sh >/dev/null <<'EOS'
-#!/bin/bash
-cd /path/to/temperature-alarms || exit 1
-umask 077
-DIR=/var/backups/temperature-alarms
-mkdir -p "$DIR"
-F="$DIR/backup_$(date +%Y%m%d_%H%M%S).sql.gz"
-docker compose exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot --single-transaction temperature_alarms' | gzip > "$F"
-# Tells Settings, System when (deploy.sh backup does this itself).
-echo "REPLACE INTO last_backup (id, finished_at, file) VALUES (1, UTC_TIMESTAMP(), '$(basename "$F")');" | docker compose exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot temperature_alarms'
-find "$DIR" -name 'backup_*.sql.gz' -mtime +7 -delete
-EOS
-sudo chmod +x /usr/local/bin/backup-temperature-db.sh
-# crontab -e:  0 2 * * * /usr/local/bin/backup-temperature-db.sh
-```
+For a nightly copy, use `deploy/deploy.sh schedule-backup`, also on a stack set up by hand: it checks each dump, records it for Settings, System, and deletes old ones only after a good one. Earlier versions of this guide had a script for this, `/usr/local/bin/backup-temperature-db.sh`, which kept failed dumps and deleted good ones. If a server has it, delete its line with `crontab -e`, run `schedule-backup` in its place, and check the files it left in `/var/backups/temperature-alarms`.
 
 Restore into a running stack (the `-T` matters, it lets the file stream in). `deploy/deploy.sh backup` and `restore` do all of this for you, and `restore` backs up first:
 
@@ -286,6 +305,24 @@ docker compose start api
 The drop and create matter: a dump replaces only the tables it holds, so without them a table added after the backup (the incident log, for one) would keep rows from after the backup point, pointing at Readings that are gone. The `temperature` user's grant survives the drop, and the api recreates any table the dump lacks, empty, when it starts.
 
 To move to another machine, copy the repo, the `.env`, and a dump; `up -d --build` there, then restore. Keep `COMPOSE_PROJECT_NAME` in the copied `.env`, or clone into a folder of the same name, so the new machine's volume has the name the old one had.
+
+### Watching the server from outside
+
+Every alarm comes from `api`. If the server loses power, its network, or its database, no closet can raise one, and no email says so: silence looks like a quiet night. Something on another machine has to notice.
+
+Point the district's own monitoring (PRTG, Zabbix, Nagios, Uptime Kuma, whatever already watches the other servers) at:
+
+| Setting | Value |
+|---|---|
+| Address | `https://YOUR_DOMAIN/api/health`, which needs no sign-in |
+| Every | 60 seconds, with a timeout of 10 |
+| Healthy | Status 200 and nothing else. It is 503 when the database is gone or Readings cannot be stored, and 502 when `api` is down |
+| Alert after | 3 failures in a row, so an upgrade's few seconds stay quiet |
+| Alert who | Whoever gets the closet alarms, by a path that does not pass through this server |
+
+It has to run on a different machine, and better not on the same power or switch. Then prove it once: `docker compose stop api`, wait for the alert, `docker compose start api`.
+
+This does not cover a stopped nightly backup or a mail relay that refuses; Settings, System shows both.
 
 ### Database settings and sizing
 
@@ -324,7 +361,7 @@ A database from the PHP era or the first Node backend holds `devices`, `location
    docker compose exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot temperature_alarms' < old.sql
    ```
 
-4. Start the rest: `docker compose up -d --build` (or `deploy/deploy.sh deploy`). The first start of `api` renames the old tables, builds the new ones, and copies every row; watch `docker compose logs api` for lines starting `legacy:`, each naming a row it could not read and skipped. `api` starts listening only once the copy is done. A database that takes longer than about a minute outlasts the healthcheck, so `up` reports `api` unhealthy and leaves `web` stopped. That is harmless: wait for `Server is running on port 3001` in `docker compose logs api`, then run the same command again.
+4. Start the rest: `docker compose up -d --build` (or `deploy/deploy.sh deploy`). The first start of `api` renames the old tables, builds the new ones, and copies every row; watch `docker compose logs api` for lines starting `legacy:`, each naming a row it could not read and skipped. `api` starts listening only once the copy is done. A database that takes longer than about five minutes outlasts the healthcheck, so `up` reports `api` unhealthy and leaves `web` stopped. That is harmless: wait for `Server is running on port 3001` in `docker compose logs api`, then run the same command again.
 5. If an old writer keeps adding rows to an `ESP_` table after that (a board not yet reflashed, still posting to the old PHP endpoint), run the legacy migrations again; each run copies only rows added since. `deploy/deploy.sh migrate-legacy` backs up first and runs the same command:
 
    ```bash
@@ -758,16 +795,22 @@ Then walk the same path as the Compose [first run](#first-run), with `https://YO
 ```bash
 sudo tee /usr/local/bin/backup-temperature-db.sh >/dev/null <<'EOS'
 #!/bin/bash
+# Any step that fails ends the script there: a failed dump is not kept, not recorded, and deletes nothing.
+set -euo pipefail
+umask 077
 DIR=/var/backups/temperature-alarms
 mkdir -p "$DIR"
 F="$DIR/backup_$(date +%Y%m%d_%H%M%S).sql.gz"
-mysqldump --defaults-extra-file=/root/.my.cnf temperature_alarms | gzip > "$F"
+trap 'rm -f "$F.part"' EXIT
+mysqldump --defaults-extra-file=/root/.my.cnf temperature_alarms | gzip > "$F.part"
+gzip -dc "$F.part" | tail -n 1 | grep 'Dump completed' > /dev/null
+mv "$F.part" "$F"
 # Tells Settings, System when.
 mysql --defaults-extra-file=/root/.my.cnf temperature_alarms -e "REPLACE INTO last_backup (id, finished_at, file) VALUES (1, UTC_TIMESTAMP(), '$(basename "$F")')"
 find "$DIR" -name 'backup_*.sql.gz' -mtime +7 -delete
 EOS
 sudo chmod +x /usr/local/bin/backup-temperature-db.sh
-# crontab -e:  0 2 * * * /usr/local/bin/backup-temperature-db.sh
+# sudo crontab -e:  0 2 * * * /usr/local/bin/backup-temperature-db.sh
 ```
 
 Put the database credentials in `/root/.my.cnf` (mode 600) rather than in the script.
