@@ -1226,6 +1226,7 @@ pick_backup() {
 }
 
 # Ctrl-C, a closed terminal, or the deploy window's Stop, with api down.
+# shellcheck disable=SC2329  # called by the trap in do_restore
 restore_interrupted() {
   trap - INT TERM HUP
   if unfinished_restore >/dev/null; then die "stopped: $(unfinished_restore)"; fi
