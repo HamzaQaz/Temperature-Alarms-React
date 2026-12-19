@@ -357,6 +357,10 @@ The shortest proxy is [Caddy](https://caddyserver.com/docs/install), which obtai
 }
 
 YOUR_DOMAIN {
+	# Let's Encrypt only: the boards trust no other authority, and Caddy may turn to ZeroSSL by itself.
+	tls {
+		issuer acme
+	}
 	reverse_proxy 127.0.0.1:8080 {
 		flush_interval -1
 	}
@@ -376,7 +380,7 @@ http:// {
 
 With nginx and certbot instead, follow steps 5 and 6 of the [manual install](#5-nginx), which give the same split, with every `proxy_pass` pointed at `http://127.0.0.1:8080` and the snippet's `root`, `index`, and asset locations replaced by a single `location /` carrying the same `proxy_*` lines as its `/api/` block.
 
-Boards with an `https://` server URL check the certificate against Let's Encrypt's roots and the hostname (README, Transport for production boards), so any renewal, Caddy's or certbot's, is fine for them. The Firmware tab uploads a build of about 430 KB to `/api/firmware`: Caddy has no body limit, and an nginx in front needs `client_max_body_size 1m;` in its HTTPS server, since its default is exactly 1 MB and a bigger build would be refused. One with `http://YOUR_DOMAIN`, or `http://` and the server's address, keeps posting over plain HTTP through the blocks above; with the stack on `127.0.0.1:8080`, the proxy is now the only way in.
+Boards with an `https://` server URL check the certificate against Let's Encrypt's roots and the hostname (README, Transport for production boards), so any renewal from Let's Encrypt, Caddy's or certbot's, is fine for them. A certificate from any other authority is not: browsers accept it, and every board goes Offline until it is replaced. That is what `issuer acme` above prevents; keep it when you change the block. The Firmware tab uploads a build of about 430 KB to `/api/firmware`: Caddy has no body limit, and an nginx in front needs `client_max_body_size 1m;` in its HTTPS server, since its default is exactly 1 MB and a bigger build would be refused. One with `http://YOUR_DOMAIN`, or `http://` and the server's address, keeps posting over plain HTTP through the blocks above; with the stack on `127.0.0.1:8080`, the proxy is now the only way in.
 
 #### Client addresses behind the proxy: `TRUST_PROXY`
 
@@ -399,7 +403,7 @@ nginx believes `X-Forwarded-For` only on connections from the addresses you list
 
 ### Rotating the Device token
 
-Every board carries the one Device token, so a lost or stolen board, or a token seen where it should not be, means a new token in every board's flash. The backend accepts a second, previous token while that happens (ADR 0003), so no board goes dark:
+Every board carries the one Device token, so a lost or stolen board, or a token seen where it should not be, means a new token in every board's flash. **For a lost or stolen board, flash the new token over USB only, and change the WiFi password**: the old token downloads whatever build is published, so a token sent over the air reaches the thief too (README, "Secrets on the board"). The backend accepts a second, previous token while that happens (ADR 0003), so no board goes dark:
 
 1. `deploy/deploy.sh rotate-device-token`: the current token moves to `DEVICE_TOKEN_PREVIOUS` in `.env`, a new `DEVICE_TOKEN` is generated, and `api` restarts with both. If `api` does not come back healthy, `.env` goes back to the old token alone. The new `config.h` line is printed masked; `deploy.sh info --reveal` prints it in full.
 2. Reflash every board with the new token (README, "Flashing a batch"). Boards on either token keep reporting meanwhile.
