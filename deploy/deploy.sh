@@ -1174,9 +1174,11 @@ do_info() {
 # Asks api, inside its own container, which Devices still report with the previous token: the
 # Admin token comes from api's environment, so it is on no command line. Prints one line per
 # Device ("previous HOSTNAME" or "unheard HOSTNAME") and exits 0 when there are none, 3 otherwise.
+# Exits 4 when api is not running with the previous token at all: it then lists no Devices because it
+# knows of no rotation, not because every board has the new token.
 # Template literals only: no quote characters, which Windows PowerShell 5.1 would mangle on the way.
 # shellcheck disable=SC2016 # JavaScript, run by node inside api
-ROTATION_JS='fetch(`http://127.0.0.1:3001/api/devices/rotation`,{headers:{authorization:`Bearer ${process.env.ADMIN_TOKEN}`}}).then(async(r)=>{if(!r.ok)throw new Error(`GET /api/devices/rotation answered ${r.status}`);const b=await r.json();for(const d of b.previous)console.log(`previous ${d.hostname}`);for(const d of b.unheard)console.log(`unheard ${d.hostname}`);process.exit(b.previous.length+b.unheard.length===0?0:3)}).catch((e)=>{console.error(e.message);process.exit(1)})'
+ROTATION_JS='fetch(`http://127.0.0.1:3001/api/devices/rotation`,{headers:{authorization:`Bearer ${process.env.ADMIN_TOKEN}`}}).then(async(r)=>{if(!r.ok)throw new Error(`GET /api/devices/rotation answered ${r.status}`);const b=await r.json();if(!b.active){process.exit(4)}for(const d of b.previous)console.log(`previous ${d.hostname}`);for(const d of b.unheard)console.log(`unheard ${d.hostname}`);process.exit(b.previous.length+b.unheard.length===0?0:3)}).catch((e)=>{console.error(e.message);process.exit(1)})'
 
 # Recreates whatever the changed .env touches (api for the tokens) and waits for health.
 apply_env() {
@@ -1235,6 +1237,7 @@ finish_rotation() {
       fi
       typed_confirm "The Devices above stop reporting until they are reflashed with the new token."
       ;;
+    4) die "api is not running with the previous token, so it cannot say which Devices still need it (the rotation was interrupted before api restarted). Nothing was changed. Run deploy.sh deploy, wait a Report interval, and run --finish again" ;;
     *) die "could not read the rotation list from api: $out" ;;
   esac
   env_set DEVICE_TOKEN_PREVIOUS ""

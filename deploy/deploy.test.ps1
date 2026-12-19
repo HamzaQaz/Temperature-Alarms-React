@@ -284,6 +284,11 @@ try {
     $fake.RotationOut = @('GET /api/devices/rotation answered 500'); $fake.RotationRc = 1
     Expect (Invoke-Fake @('rotate-device-token', '--finish')) $false 'finish with api failing: succeeded'
     Expect ((EnvOf 'DEVICE_TOKEN_PREVIOUS') -eq $old) $true 'finish with api failing: cleared'
+    # api running without the previous token: its empty list says nothing.
+    $fake.RotationOut = @(); $fake.RotationRc = 4
+    Expect (Invoke-Fake @('rotate-device-token', '--finish', '--force', '--confirm', 'ta-test')) $false 'finish after an interrupted rotation: succeeded'
+    Expect ((EnvOf 'DEVICE_TOKEN_PREVIOUS') -eq $old) $true "finish after an interrupted rotation: the boards' token was cleared"
+    Expect ((& $said) -match 'deploy.ps1 deploy') $true 'finish after an interrupted rotation: no way on'
     SetEnvLine 'DEVICE_TOKEN_PREVIOUS' ''
 
     # An install from before DB_ROOT_PASSWORD (its volume made by master).
