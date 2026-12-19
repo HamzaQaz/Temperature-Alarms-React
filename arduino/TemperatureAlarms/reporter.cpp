@@ -110,12 +110,14 @@ static int post(WiFiClient& client, const String& body, int accepted, String& re
   http.addHeader(F("Content-Type"), F("application/json"));
   http.addHeader(F("Authorization"), F("Bearer " DEVICE_TOKEN));  // one string in flash, built at compile time
   // The server names a newer build waiting for this board in a header, so the board checks at once.
-  // An absent header reads as "", which is 0: none waiting.
-  const char* wanted[] = {"X-Firmware-Available"};
-  http.collectHeaders(wanted, 1);
+  // An absent header reads as "", which is 0: none waiting. Date keeps the board's clock right.
+  const char* wanted[] = {"X-Firmware-Available", "Date"};
+  http.collectHeaders(wanted, 2);
   int status = http.POST(body);
+  if (status > 0) serverHeard(http.header("Date"));
+  else serverNotHeard();
   if (status == accepted) updaterOffered(http.header("X-Firmware-Available").toInt());
-  if (status > 0 && status != accepted) response = responseStart(client);
+  if (status > 0 && status != accepted) response = responseStart(http.getStream());  // not `client`: HTTPClient reads through a clone of it
   http.end();
   return status;
 }
@@ -147,7 +149,12 @@ static void send(const String& body, int accepted, const __FlashStringHelper* su
   }
   if (status < 0) {
     Serial.print(F("report: failed, "));
-    Serial.println(HTTPClient::errorToString(status));
+    Serial.print(HTTPClient::errorToString(status));
+    if (serverUsesTls() && serverTlsError()[0] != '\0') {
+      Serial.print(F(", TLS: "));
+      Serial.print(serverTlsError());
+    }
+    Serial.println();
   } else {
     Serial.print(F("report: "));
     Serial.print(status);
