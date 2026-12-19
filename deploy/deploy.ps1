@@ -1119,7 +1119,7 @@ function Invoke-Info {
 # Admin token comes from api's environment, so it is on no command line. Prints one line per
 # Device ("previous HOSTNAME" or "unheard HOSTNAME") and exits 0 when there are none, 3 otherwise.
 # Template literals only: no quote characters, which Windows PowerShell 5.1 would mangle on the way.
-$RotationJs = 'fetch(`http://127.0.0.1:3001/api/devices/rotation`,{headers:{authorization:`Bearer ${process.env.ADMIN_TOKEN}`}}).then(async(r)=>{if(!r.ok)throw new Error(`GET /api/devices/rotation answered ${r.status}`);const b=await r.json();for(const d of b.previous)console.log(`previous ${d.hostname}`);for(const d of b.unheard)console.log(`unheard ${d.hostname}`);process.exit(b.previous.length+b.unheard.length===0?0:3)}).catch((e)=>{console.error(e.message);process.exit(1)})'
+$RotationJs = 'fetch(`http://127.0.0.1:3001/api/devices/rotation`,{headers:{authorization:`Bearer ${process.env.ADMIN_TOKEN}`}}).then(async(r)=>{if(!r.ok)throw new Error(`GET /api/devices/rotation answered ${r.status}`);const b=await r.json();if(!b.active){process.exit(4)}for(const d of b.previous)console.log(`previous ${d.hostname}`);for(const d of b.unheard)console.log(`unheard ${d.hostname}`);process.exit(b.previous.length+b.unheard.length===0?0:3)}).catch((e)=>{console.error(e.message);process.exit(1)})'
 
 # Recreates whatever the changed .env touches (api for the tokens) and waits for health.
 function Invoke-ApplyEnv {
@@ -1179,6 +1179,7 @@ function Invoke-FinishRotation {
         }
         Confirm-Typed 'The Devices above stop reporting until they are reflashed with the new token.'
     }
+    elseif ($rc -eq 4) { Fail 'api is not running with the previous token, so it cannot say which Devices still need it (the rotation was interrupted before api restarted). Nothing was changed. Run deploy.ps1 deploy, wait a Report interval, and run --finish again' }
     else { Fail "could not read the rotation list from api: $($out -join ' ')" }
     Set-EnvValue 'DEVICE_TOKEN_PREVIOUS' ''
     if (-not (Invoke-ApplyEnv)) { Fail 'api did not come back healthy; see: deploy.ps1 logs --service api' }

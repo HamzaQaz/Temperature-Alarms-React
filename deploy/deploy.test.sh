@@ -288,6 +288,26 @@ set_env DEVICE_TOKEN_PREVIOUS "$old"
 reset_fake; echo 'GET /api/devices/rotation answered 500' > "$work/rotation.out"; echo 1 > "$work/rotation.rc"
 out=$(run_fake rotate-device-token --finish) && fail "finish with api failing: exit 0"
 [ "$(renv DEVICE_TOKEN_PREVIOUS)" = "$old" ] || fail "finish with api failing: cleared"
+# api running without the previous token (the rotation was cut short before it restarted): its empty
+# list says nothing, so nothing is cleared, not even with --force.
+for force in "" "--force --confirm ta-test"; do
+  reset_fake; echo 4 > "$work/rotation.rc"
+  # shellcheck disable=SC2086 # $force is a list of arguments
+  out=$(run_fake rotate-device-token --finish $force) && fail "finish after an interrupted rotation $force: exit 0"
+  [ "$(renv DEVICE_TOKEN_PREVIOUS)" = "$old" ] || fail "finish after an interrupted rotation $force: the boards' token was cleared"
+  printf '%s' "$out" | grep -q 'deploy.sh deploy' || fail "finish after an interrupted rotation $force: no way on: $out"
+  grep -q ' up -d' "$work/docker.log" && fail "finish after an interrupted rotation $force: the stack was recreated"
+done
+# What api is asked, against each answer it can give; both scripts ask the same.
+rotation_js=$(sed -n "s/^ROTATION_JS='\(.*\)'\$/\1/p" "$repo/deploy/deploy.sh")
+[ -n "$rotation_js" ] || fail "ROTATION_JS not found in deploy.sh"
+[ "$(sed -n "s/^\$RotationJs = '\(.*\)'.*/\1/p" "$here/deploy.ps1" | tr -d '\r')" = "$rotation_js" ] || fail "deploy.ps1 asks api for the rotation differently from deploy.sh"
+if command -v node >/dev/null; then
+  rotation_rc() { local rc=0; node -e "globalThis.fetch=async()=>({ok:true,json:async()=>($1)});$rotation_js" >/dev/null 2>&1 || rc=$?; echo "$rc"; }
+  [ "$(rotation_rc '{active:false,previous:[],unheard:[]}')" = 4 ] || fail "rotation: api without the previous token is not told apart"
+  [ "$(rotation_rc '{active:true,previous:[],unheard:[]}')" = 0 ] || fail "rotation: a finished list is not 0"
+  [ "$(rotation_rc '{active:true,previous:[],unheard:[{hostname:"ESP_00000A"}]}')" = 3 ] || fail "rotation: a Device left is not 3"
+fi
 set_env DEVICE_TOKEN_PREVIOUS ""
 
 # An install from before DB_ROOT_PASSWORD (its volume made by master): install leaves root's password

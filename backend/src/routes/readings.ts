@@ -170,7 +170,8 @@ export function readingsRouter({ pool, config, sse, ingest, listening, rotation,
         if (device === undefined) {
           await conn.rollback();
           // A board with the Device token that nobody has registered: listed in Settings to be adopted.
-          await notePending(pool, { hostname, reading: values, address: req.ip ?? null }).catch((error: unknown) =>
+          // On the connection held here (pendingDevices.ts); the rollback ended its transaction, so this commits.
+          await notePending(conn, { hostname, reading: values, address: req.ip ?? null }).catch((error: unknown) =>
             console.error('Could not list an unregistered board:', error instanceof Error ? error.message : error),
           );
           res.status(404).json({ error: `No device is registered with the hostname ${hostname}` });
