@@ -209,6 +209,8 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the checks above on every push 
 - **Deploy scripts**: shellcheck 0.11 over `deploy.sh`, `real-ip.sh`, and their tests, then `deploy.test.sh` and `real-ip.test.sh`, on Linux; `deploy.test.ps1` under PowerShell 7 and Windows PowerShell 5.1, on Windows.
 - **Images**: the api and frontend images, built from their Dockerfiles once everything above has passed, so a broken Dockerfile shows before `master`.
 
+On pull requests, `.github/workflows/linked-issue.yml` also checks that the description links an issue of this repository ([Contributing](#contributing)).
+
 A newer push to a branch or pull request cancels its run in progress. When a version in the libraries table changes, change it in the workflow's `firmware` job too; arduino-cli and shellcheck are pinned there as well, each with the checksum of its download.
 
 On `master` the same run publishes build artifacts, and nothing more:
@@ -541,6 +543,10 @@ From another machine, `deploy/deploy.sh deploy --bootstrap --host admin@server -
 Email notifications are off until you name the district's SMTP relay: `install` asks for it, or give `--smtp-host`, `--smtp-port`, `--smtp-secure`, `--smtp-user`, `--notify-from`, `--notify-to`, `--public-url`, `--notify-remind-hours`, `--notify-monthly-report on|off`, `--notify-quiet-hours HH:MM-HH:MM|off`, and `--notify-quiet-weekends on|off` (the password goes in on stdin or at a hidden prompt, never on the command line). They set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `NOTIFY_FROM`, `NOTIFY_TO`, `PUBLIC_URL`, `NOTIFY_REMIND_HOURS`, `NOTIFY_MONTHLY_REPORT`, `NOTIFY_QUIET_HOURS`, and `NOTIFY_QUIET_WEEKENDS` in `.env`, listed commented in `.env.example` with `NOTIFY_COALESCE_SECONDS`. With `NOTIFY_REMIND_HOURS` set (`install` offers 4; empty or 0 is off), an Incident still open and unacknowledged that many hours after it started is emailed again, and every as many hours after, until it closes or someone acknowledges it. Each Campus can name its own recipients on Settings, Campuses; a Campus without them emails `NOTIFY_TO`, and `--set NOTIFY_TO_ALL=true` copies `NOTIFY_TO` on every email. With `NOTIFY_MONTHLY_REPORT=true` (off by default), `NOTIFY_TO` gets a report on the month just ended on the 1st of each month: incidents and time in each Condition, the hottest and most humid closets, the closets that ran warm, and Offline and Sensor fault time. With quiet hours (`NOTIFY_QUIET_HOURS=18:00-07:00`, and `NOTIFY_QUIET_WEEKENDS=true` for weekends), warning emails wait until they end and go out together; critical Incidents, Offline, and Sensor fault still go at once. They are read in `api`'s zone, `TZ` (`--set TZ=America/Chicago`; UTC when empty), as are the times in emails and the monthly report's months. Settings, Notifications, has "Send test email" and "Send last month's report now" buttons; [Email notifications](DEPLOYMENT.md#email-notifications) covers the questions for the district's mail admin and the firewall.
 
 [`DEPLOYMENT.md`](DEPLOYMENT.md) covers both, then the same steps by hand with `docker compose` as the fallback: first run and the end-to-end check, upgrades, backups and restore, migrating an old database in, TLS in front of the stack, what the stack hardens and what it needs from you, and the manual PM2 and nginx install for a server that cannot run Docker.
+
+## Contributing
+
+Every pull request links an issue: open one first, from the Bug or Performance template, and start the description with `Closes #N`. Branches, commits, the checks to run, and how to measure a speed-up are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
