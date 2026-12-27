@@ -141,15 +141,19 @@ async function saveSteps(db: Db, deviceId: number, steps: IncidentStep[]): Promi
 }
 
 /**
- * A Device's latest Reading at `at`, or with `skip` the one that many steps before it: one step
- * back along the index from the latest (latestReading.ts).
+ * A Device's latest Reading at `at`, or with `skip` the one that many steps before it. The id is
+ * found on ix_readings_device_recorded_temp alone, then its row by primary key. Asked for
+ * `humidity`, which that index lacks, in one step, MySQL read about 20,000 pages to return two rows on
+ * every Reading, more the more Readings it expected in the range; this way it reads about 65.
  */
+export const READING_STEPS_BACK = `
+  SELECT r.temp_f AS tempF, r.humidity, r.recorded_at AS recordedAt
+  FROM (SELECT id FROM readings
+        WHERE device_id = ? AND recorded_at <= ? ORDER BY device_id DESC, recorded_at DESC, id DESC LIMIT 1 OFFSET ?) latest
+  JOIN readings r ON r.id = latest.id`;
+
 export async function latestReadingOf(conn: PoolConnection, deviceId: number, at: Date, skip = 0): Promise<TimedReading | null> {
-  const [rows] = await conn.query<LatestReadingRow[]>(
-    `SELECT temp_f AS tempF, humidity, recorded_at AS recordedAt FROM readings
-     WHERE device_id = ? AND recorded_at <= ? ORDER BY device_id DESC, recorded_at DESC, id DESC LIMIT 1 OFFSET ?`,
-    [deviceId, latestAllowed(at), skip],
-  );
+  const [rows] = await conn.query<LatestReadingRow[]>(READING_STEPS_BACK, [deviceId, latestAllowed(at), skip]);
   return rows[0] ?? null;
 }
 
