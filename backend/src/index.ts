@@ -34,7 +34,7 @@ async function main(): Promise<void> {
   }
 
   const pool = createPool(config.database);
-  const applied = await runMigrations(pool, { context: migrationContext(config) });
+  const applied = await runMigrations(pool, { context: migrationContext() });
   if (applied.length > 0) console.log(`Applied migrations: ${applied.join(', ')}`);
   // A fresh install starts with admin / admin, to be changed at its first sign-in (docs/adr/0010).
   await ensureFirstUser(pool, new Date(), (line) => console.log(line));
